@@ -17,15 +17,29 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Ninja & NDK r28
+      - name: Setup Android SDK & NDK r28
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358 platforms;android-35 build-tools;35.0.0'
+
+      - name: Setup Ninja & Preparar dependencias
         run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build
-          sdkmanager "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.0"
+          sudo apt-get update && sudo apt-get install -y ninja-build unzip wget
+          
+          # 1. Descargar ReXGlue SDK 0.11.0 (Android arm64) en el directorio padre
+          # Reemplaza la URL o usa un Secret con el release de rexglue-sdk-android-arm64
+          wget "${{ secrets.REXGLUE_SDK_URL }}" -O rexglue.zip
+          unzip -q rexglue.zip -d rexglue-sdk-android-arm64
+          
+          # 2. Colocar tu default.xex legal en _unpacked/
+          mkdir -p sonic-the-fighters-recomp/_unpacked
+          wget "${{ secrets.DEFAULT_XEX_URL }}" -O sonic-the-fighters-recomp/_unpacked/default.xex
 
       - name: Build Native SO & APK
         working-directory: sonic-the-fighters-recomp
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/28.2.13676358
         run: |
-          # Nota: Asegúrate de tener rexglue-sdk-android-arm64 en el directorio padre
           cmake --preset android-arm64-release
           cmake --build --preset android-arm64-release
           cd android
