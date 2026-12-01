@@ -1,0 +1,90 @@
+name: Build Sonic the Fighters Android APK (arm64-v8a)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: 1. Checkout sonic-the-fighters-recomp
+        uses: actions/checkout@v4
+        with:
+          path: sonic-the-fighters-recomp
+
+      - name: 2. Checkout ReXGlue SDK v0.11.0
+        uses: actions/checkout@v4
+        with:
+          repository: rexglue/rexglue-sdk
+          ref: v0.11.0
+          submodules: recursive
+          path: rexglue-sdk
+
+      - name: 3. Instalar dependencias del sistema y Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang lld python3-ply libvulkan-dev wayland-protocols libwayland-dev libxkbcommon-dev
+
+      - name: 4. Configurar JDK 17 y Android NDK 28.2.13676358
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 5. Instalar NDK r28c (28.2.13676358) y SDK
+        run: |
+          sdkmanager --install "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: 6. Compilar ReXGlue SDK para Host (Linux codegen)
+        working-directory: rexglue-sdk
+        run: |
+          cmake -B build-host -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/rexglue-sdk"
+          cmake --build build-host -j$(nproc)
+          cmake --install build-host
+
+      - name: 7. Compilar ReXGlue SDK para Android (arm64-v8a)
+        working-directory: rexglue-sdk
+        run: |
+          export NDK_PATH="$ANDROID_HOME/ndk/28.2.13676358"
+          export SYSROOT="$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          cmake -B build-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_PATH/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-35 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVulkan_LIBRARY="$SYSROOT/usr/lib/aarch64-linux-android/35/libvulkan.so" \
+            -DVulkan_INCLUDE_DIR="$GITHUB_WORKSPACE/rexglue-sdk/thirdparty/Vulkan-Headers/include" \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/rexglue-sdk-android-arm64"
+          cmake --build build-android -j$(nproc)
+          cmake --install build-android
+
+      - name: 8. Parchear CMakePresets.json y compilar libstf_xbla.so
+        working-directory: sonic-the-fighters-recomp
+        run: |
+          export NDK_PATH="$ANDROID_HOME/ndk/28.2.13676358"
+          sed -i "s|C:/Users/ddd21/AppData/Local/Android/Sdk/ndk/28.2.13676358|$NDK_PATH|g" CMakePresets.json
+          
+          # Asegura que el binario codegen del host esté disponible en el PATH
+          export PATH="$GITHUB_WORKSPACE/rexglue-sdk/bin:$PATH"
+          
+          cmake --preset android-arm64-release
+          cmake --build --preset android-arm64-release -j$(nproc)
+
+      - name: 9. Empaquetar APK con Gradle
+        working-directory: sonic-the-fighters-recomp/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: 10. Subir APK compilado como Artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicTheFighters-Android-arm64-MaliG57
+          path: sonic-the-fighters-recomp/android/app/build/outputs/apk/debug/app-debug.apk
